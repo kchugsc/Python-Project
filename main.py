@@ -1,4 +1,5 @@
 from __future__ import annotations
+from collections import Counter
 from datetime import datetime
 import html
 import json
@@ -8,7 +9,9 @@ import re
 import urllib.error
 import urllib.parse
 import urllib.request
+import numpy as np
 import pandas as pd
+from scipy.sparse import csr_matrix, diags
 import xmltodict
 from Author import Author
 from Corpus import Corpus
@@ -266,6 +269,94 @@ def is_csv_populated(filepath: Path | str = CORPUS_FILE) -> bool:
         return False
 
 
+def construire_vocab(corpus: Corpus) -> dict[str, dict[str, int]]:
+    """Construit le dictionnaire vocab trié par ordre alphabétique sans doublons (TD 7 - 1.1).
+
+    Chaque clef est un mot et sa valeur est un dictionnaire contenant :
+    - 'id' : identifiant entier unique du mot (indice de colonne dans les matrices),
+    - 'total_occurrences' : nombre total d'occurrences dans le corpus (rempli en 1.3),
+    - 'nb_documents' : nombre de documents contenant ce mot (rempli en 1.3).
+    """
+    ensemble_mots: set[str] = set()
+    for doc in corpus.id2doc.values():
+        mots = Corpus.nettoyer_texte(doc.texte).split()
+        ensemble_mots.update(mots)
+
+    vocab: dict[str, dict[str, int]] = {}
+    for idx, mot in enumerate(sorted(ensemble_mots)):
+        vocab[mot] = {
+            "id": idx,
+            "total_occurrences": 0,
+            "nb_documents": 0,
+        }
+    return vocab
+
+
+def construire_mat_tf(corpus: Corpus, vocab: dict[str, dict[str, int]]) -> csr_matrix:
+    """Construit la matrice creuse Documents x Mots contenant les Term Frequencies (TD 7 - 1.2)."""
+    doc_ids = sorted(corpus.id2doc.keys())
+    n_docs = len(doc_ids)
+    n_mots = len(vocab)
+
+    rows: list[int] = []
+    cols: list[int] = []
+    data: list[int] = []
+
+    for i, doc_id in enumerate(doc_ids):
+        doc = corpus.id2doc[doc_id]
+        mots = Corpus.nettoyer_texte(doc.texte).split()
+        compteur = Counter(mots)
+        for mot, nb_occ in compteur.items():
+            if mot in vocab:
+                rows.append(i)
+                cols.append(vocab[mot]["id"])
+                data.append(nb_occ)
+
+    mat_TF = csr_matrix((data, (rows, cols)), shape=(n_docs, n_mots), dtype=np.int64)
+    return mat_TF
+
+
+def completer_vocab(vocab: dict[str, dict[str, int]], mat_TF: csr_matrix) -> dict[str, dict[str, int]]:
+    """Calcule depuis mat_TF le nombre total d'occurrences et de documents par mot et les stocke dans vocab (TD 7 - 1.3)."""
+    total_occ = np.asarray(mat_TF.sum(axis=0)).ravel()
+    doc_freq = np.asarray((mat_TF > 0).sum(axis=0)).ravel()
+
+    for infos in vocab.values():
+        j = infos["id"]
+        infos["total_occurrences"] = int(total_occ[j])
+        infos["nb_documents"] = int(doc_freq[j])
+
+    return vocab
+
+
+def construire_mat_tfidf(mat_TF: csr_matrix, vocab: dict[str, dict[str, int]]) -> csr_matrix:
+    """Calcule la matrice creuse mat_TFxIDF à partir de mat_TF et vocab (TD 7 - 1.4).
+
+    Utilise la formule TF-IDF classique (https://fr.wikipedia.org/wiki/TF-IDF) :
+    - TF(i, j) = mat_TF[i, j] / sum_k mat_TF[i, k]
+    - IDF(j)   = log(N / df_j)
+    - TFxIDF(i, j) = TF(i, j) * IDF(j)
+    """
+    n_docs, n_mots = mat_TF.shape
+    if n_docs == 0 or n_mots == 0:
+        return csr_matrix((n_docs, n_mots), dtype=np.float64)
+
+    # Normalisation des lignes (TF relatif par document)
+    longueurs_docs = np.asarray(mat_TF.sum(axis=1)).ravel().astype(np.float64)
+    inv_longueurs = np.where(longueurs_docs > 0, 1.0 / longueurs_docs, 0.0)
+
+    # Calcul du vecteur IDF depuis les fréquences documentaires stockées dans vocab
+    df = np.zeros(n_mots, dtype=np.float64)
+    for infos in vocab.values():
+        df[infos["id"]] = infos["nb_documents"]
+    idf = np.where(df > 0, np.log(n_docs / df), 0.0)
+
+    # Produit creux : diag(1 / len_doc) @ mat_TF @ diag(idf)
+    mat_TFxIDF = (diags(inv_longueurs) @ mat_TF.astype(np.float64) @ diags(idf)).tocsr()
+    mat_TFxIDF.eliminate_zeros()
+    return mat_TFxIDF
+
+
 def main() -> None:
     corpus = Corpus(nom="Corpus Climat")
     if is_csv_populated(CORPUS_FILE):
@@ -318,7 +409,6 @@ def main() -> None:
     print()
     corpus.afficher_par_titre(n=5)
 
-    # --- TD 6 - Partie 1 : Expressions régulières ---
     mot_recherche = "climate"
     print(f"\n--- TD 6 (1.1) : Recherche du mot-clef '{mot_recherche}' via corpus.search() ---")
     passages = corpus.search(mot_recherche)
@@ -330,23 +420,60 @@ def main() -> None:
     df_concorde = corpus.concorde(mot_recherche, taille_contexte=25)
     print(df_concorde.head(10).to_string(index=False))
 
-    # --- TD 6 - Partie 2 : Statistiques textuelles ---
-
-    # 2.1 : Test de supprimer_balises sur un texte contenant un lien HTML
     exemple_html = 'Voici un <a href="https://example.com" rel="nofollow">lien</a> et du <i>texte en italique</i>.'
     print(f"\n--- TD 6 (2.1) : Test de supprimer_balises ---")
     print(f"  Avant : {exemple_html}")
     print(f"  Après : {Corpus.supprimer_balises(exemple_html)}")
 
-    # 2.2 : Test de nettoyer_texte
     exemple_sale = 'Hello World! <p>Some HTML</p>\nLine2... 42 tests & résultats.'
     print(f"\n--- TD 6 (2.2) : Test de nettoyer_texte ---")
     print(f"  Avant : {exemple_sale!r}")
     print(f"  Après : {Corpus.nettoyer_texte(exemple_sale)!r}")
 
-    # 2.3 / 2.4 / 2.5 : Statistiques complètes via corpus.stats()
     print(f"\n--- TD 6 (2.3-2.5) : Statistiques du corpus via corpus.stats() ---")
     corpus.stats(n=10)
+
+    # --- TD 7 - Partie 1 : Matrice Documents x Mots ---
+    print("\n--- TD 7 (1.1) : Construction du dictionnaire vocab ---")
+    vocab = construire_vocab(corpus)
+    print(f"Nombre de mots uniques dans vocab : {len(vocab)}")
+    print("Aperçu des 5 premiers mots (ordre alphabétique) :")
+    for mot in list(vocab.keys())[:5]:
+        print(f"  '{mot}' -> {vocab[mot]}")
+
+    print("\n--- TD 7 (1.2) : Construction de la matrice creuse mat_TF ---")
+    mat_TF = construire_mat_tf(corpus, vocab)
+    total_cases = mat_TF.shape[0] * mat_TF.shape[1]
+    taux_creux = (1.0 - mat_TF.nnz / total_cases) * 100 if total_cases > 0 else 0.0
+    print(f"Type       : {type(mat_TF).__name__}")
+    print(f"Dimensions : {mat_TF.shape[0]} documents x {mat_TF.shape[1]} mots")
+    print(f"Valeurs non nulles : {mat_TF.nnz} (matrice creuse à {taux_creux:.2f}%)")
+
+    print("\n--- TD 7 (1.3) : Mise à jour de vocab depuis mat_TF ---")
+    completer_vocab(vocab, mat_TF)
+    top_mots = sorted(vocab.items(), key=lambda item: item[1]["total_occurrences"], reverse=True)[:10]
+    print("Les 10 mots les plus fréquents (calculés depuis mat_TF) :")
+    for mot, infos in top_mots:
+        print(
+            f"  '{mot}' -> id={infos['id']}, "
+            f"total_occurrences={infos['total_occurrences']}, "
+            f"nb_documents={infos['nb_documents']}"
+        )
+
+    print("\n--- TD 7 (1.4) : Calcul de la matrice creuse mat_TFxIDF ---")
+    mat_TFxIDF = construire_mat_tfidf(mat_TF, vocab)
+    print(f"Type       : {type(mat_TFxIDF).__name__}")
+    print(f"Dimensions : {mat_TFxIDF.shape[0]} documents x {mat_TFxIDF.shape[1]} mots")
+    print(f"Valeurs non nulles : {mat_TFxIDF.nnz}")
+
+    if mat_TFxIDF.shape[0] > 0:
+        id2mot = {infos["id"]: mot for mot, infos in vocab.items()}
+        premier_doc_id = sorted(corpus.id2doc.keys())[0]
+        ligne0 = mat_TFxIDF.getrow(0)
+        paires = sorted(zip(ligne0.indices, ligne0.data), key=lambda x: x[1], reverse=True)[:5]
+        print(f"Top 5 mots par score TF-IDF dans le document {premier_doc_id} ('{corpus.id2doc[premier_doc_id].titre}') :")
+        for col_idx, score in paires:
+            print(f"  '{id2mot[col_idx]}' : {score:.4f}")
 
 
 if __name__ == "__main__":
