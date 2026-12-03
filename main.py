@@ -357,6 +357,49 @@ def construire_mat_tfidf(mat_TF: csr_matrix, vocab: dict[str, dict[str, int]]) -
     return mat_TFxIDF
 
 
+def vectoriser_requete(requete: str, vocab: dict[str, dict[str, int]]) -> np.ndarray:
+    """Transforme une requête utilisateur en vecteur sur le vocabulaire (TD 7 - Partie 2)."""
+    vec_requete = np.zeros(len(vocab), dtype=np.float64)
+    mots = Corpus.nettoyer_texte(requete).split()
+    for mot in mots:
+        if mot in vocab:
+            vec_requete[vocab[mot]["id"]] += 1.0
+    return vec_requete
+
+
+def calculer_similarite_cosinus(mat: csr_matrix, vec_requete: np.ndarray) -> np.ndarray:
+    """Calcule la similarité cosinus entre le vecteur requête et chaque document de la matrice (TD 7 - Partie 2)."""
+    n_docs = mat.shape[0]
+    norme_requete = float(np.linalg.norm(vec_requete))
+    if n_docs == 0 or norme_requete == 0.0:
+        return np.zeros(n_docs, dtype=np.float64)
+
+    produits_scalaires = np.asarray(mat.dot(vec_requete), dtype=np.float64).ravel()
+    normes_docs = np.sqrt(np.asarray(mat.multiply(mat).sum(axis=1), dtype=np.float64).ravel())
+    denominateurs = normes_docs * norme_requete
+
+    return np.divide(produits_scalaires,denominateurs, out=np.zeros(n_docs, dtype=np.float64), where=denominateurs > 0)
+
+
+def rechercher_documents(corpus: Corpus,vocab: dict[str, dict[str, int]],mat: csr_matrix,requete: str,n_resultats: int = 5) -> list[tuple[int, float, Document]]:
+    """Recherche les meilleurs documents correspondant aux mots-clefs via la similarité cosinus (TD 7 - Partie 2)."""
+    vec_requete = vectoriser_requete(requete, vocab)
+    scores = calculer_similarite_cosinus(mat, vec_requete)
+
+    doc_ids = sorted(corpus.id2doc.keys())
+    indices_tries = np.argsort(scores)[::-1]
+
+    resultats: list[tuple[int, float, Document]] = []
+    for idx in indices_tries:
+        score = float(scores[idx])
+        if score <= 0.0 or len(resultats) >= n_resultats:
+            break
+        doc_id = doc_ids[int(idx)]
+        resultats.append((doc_id, score, corpus.id2doc[doc_id]))
+
+    return resultats
+
+
 def main() -> None:
     corpus = Corpus(nom="Corpus Climat")
     if is_csv_populated(CORPUS_FILE):
@@ -410,38 +453,30 @@ def main() -> None:
     corpus.afficher_par_titre(n=5)
 
     mot_recherche = "climate"
-    print(f"\n--- TD 6 (1.1) : Recherche du mot-clef '{mot_recherche}' via corpus.search() ---")
     passages = corpus.search(mot_recherche)
     print(f"{len(passages)} passage(s) trouvé(s) (affichage des 5 premiers) :")
     for i, passage in enumerate(passages[:5], 1):
         print(f"  {i}. ...{passage}...")
 
-    print(f"\n--- TD 6 (1.2) : Concordancier pour '{mot_recherche}' via corpus.concorde() ---")
     df_concorde = corpus.concorde(mot_recherche, taille_contexte=25)
     print(df_concorde.head(10).to_string(index=False))
 
     exemple_html = 'Voici un <a href="https://example.com" rel="nofollow">lien</a> et du <i>texte en italique</i>.'
-    print(f"\n--- TD 6 (2.1) : Test de supprimer_balises ---")
     print(f"  Avant : {exemple_html}")
     print(f"  Après : {Corpus.supprimer_balises(exemple_html)}")
 
     exemple_sale = 'Hello World! <p>Some HTML</p>\nLine2... 42 tests & résultats.'
-    print(f"\n--- TD 6 (2.2) : Test de nettoyer_texte ---")
     print(f"  Avant : {exemple_sale!r}")
     print(f"  Après : {Corpus.nettoyer_texte(exemple_sale)!r}")
 
-    print(f"\n--- TD 6 (2.3-2.5) : Statistiques du corpus via corpus.stats() ---")
     corpus.stats(n=10)
 
-    # --- TD 7 - Partie 1 : Matrice Documents x Mots ---
-    print("\n--- TD 7 (1.1) : Construction du dictionnaire vocab ---")
     vocab = construire_vocab(corpus)
     print(f"Nombre de mots uniques dans vocab : {len(vocab)}")
     print("Aperçu des 5 premiers mots (ordre alphabétique) :")
     for mot in list(vocab.keys())[:5]:
         print(f"  '{mot}' -> {vocab[mot]}")
 
-    print("\n--- TD 7 (1.2) : Construction de la matrice creuse mat_TF ---")
     mat_TF = construire_mat_tf(corpus, vocab)
     total_cases = mat_TF.shape[0] * mat_TF.shape[1]
     taux_creux = (1.0 - mat_TF.nnz / total_cases) * 100 if total_cases > 0 else 0.0
@@ -449,7 +484,6 @@ def main() -> None:
     print(f"Dimensions : {mat_TF.shape[0]} documents x {mat_TF.shape[1]} mots")
     print(f"Valeurs non nulles : {mat_TF.nnz} (matrice creuse à {taux_creux:.2f}%)")
 
-    print("\n--- TD 7 (1.3) : Mise à jour de vocab depuis mat_TF ---")
     completer_vocab(vocab, mat_TF)
     top_mots = sorted(vocab.items(), key=lambda item: item[1]["total_occurrences"], reverse=True)[:10]
     print("Les 10 mots les plus fréquents (calculés depuis mat_TF) :")
@@ -460,7 +494,6 @@ def main() -> None:
             f"nb_documents={infos['nb_documents']}"
         )
 
-    print("\n--- TD 7 (1.4) : Calcul de la matrice creuse mat_TFxIDF ---")
     mat_TFxIDF = construire_mat_tfidf(mat_TF, vocab)
     print(f"Type       : {type(mat_TFxIDF).__name__}")
     print(f"Dimensions : {mat_TFxIDF.shape[0]} documents x {mat_TFxIDF.shape[1]} mots")
@@ -474,6 +507,29 @@ def main() -> None:
         print(f"Top 5 mots par score TF-IDF dans le document {premier_doc_id} ('{corpus.id2doc[premier_doc_id].titre}') :")
         for col_idx, score in paires:
             print(f"  '{id2mot[col_idx]}' : {score:.4f}")
+
+    requete_defaut = "climate change report"
+    try:
+        requete_utilisateur = input(
+            f"Entrez quelques mots-clefs pour la recherche (Entrée pour '{requete_defaut}') : "
+        ).strip()
+    except EOFError:
+        requete_utilisateur = ""
+
+    requete = requete_utilisateur or requete_defaut
+    mots_requete = Corpus.nettoyer_texte(requete).split()
+    mots_connus = [m for m in mots_requete if m in vocab]
+    mots_inconnus = [m for m in mots_requete if m not in vocab]
+    print(f"Requête : '{requete}' (mots reconnus : {mots_connus}" + (f", ignorés : {mots_inconnus})" if mots_inconnus else ")"))
+
+    resultats = rechercher_documents(corpus, vocab, mat_TFxIDF, requete, n_resultats=5)
+    if not resultats:
+        print("Aucun document ne correspond à cette requête.")
+    else:
+        print(f"Meilleurs résultats ({len(resultats)} document(s)) :")
+        for rang, (doc_id, score, doc) in enumerate(resultats, 1):
+            source_str = f" [{doc.getType()}]" if doc.getType() else ""
+            print(f"  {rang}. (score={score:.4f}) [id={doc_id}]{source_str} {doc.titre} — Auteur : {doc.auteur}")
 
 
 if __name__ == "__main__":
