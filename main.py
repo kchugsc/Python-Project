@@ -16,6 +16,7 @@ import xmltodict
 from Author import Author
 from Corpus import Corpus
 from Document import Document, HackerNewsDocument, ArxivDocument, DocumentFactory
+from SearchEngine import SearchEngine
 
 DATA_DIR = Path("data")
 CORPUS_FILE = DATA_DIR / "corpus.csv"
@@ -530,6 +531,11 @@ def main() -> None:
         for rang, (doc_id, score, doc) in enumerate(resultats, 1):
             source_str = f" [{doc.getType()}]" if doc.getType() else ""
             print(f"  {rang}. (score={score:.4f}) [id={doc_id}]{source_str} {doc.titre} — Auteur : {doc.auteur}")
+
+    print("\n--- TD 7 (Partie 3) : Test de la classe SearchEngine ---")
+    moteur = SearchEngine(corpus)
+    df_resultats = moteur.search(requete, n_resultats=5)
+    print(df_resultats[["id", "score", "titre", "auteur"]].to_string(index=False))
 
 
 if __name__ == "__main__":
