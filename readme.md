@@ -25,7 +25,7 @@ source .venv/bin/activate
 Installer les librairies nécessaires avant de lancer le projet :
 
 ```bash
-pip install pandas xmltodict scipy
+pip install pandas xmltodict scipy tqdm
 ```
 
 ## Comment lancer le projet

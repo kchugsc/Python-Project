@@ -2,6 +2,7 @@ from __future__ import annotations
 import numpy as np
 import pandas as pd
 from scipy.sparse import csr_matrix, diags
+from tqdm import tqdm
 from Corpus import Corpus
 
 
@@ -40,7 +41,9 @@ class SearchEngine:
         cols: list[int] = []
         data: list[int] = []
 
-        for row_idx, doc_id in enumerate(doc_ids):
+        for row_idx, doc_id in enumerate(
+            tqdm(doc_ids, desc="Construction matrice Documents x Termes")
+        ):
             mots = Corpus.nettoyer_texte(self.corpus.id2doc[doc_id].texte).split()
             comptes: dict[int, int] = {}
             for mot in mots:
@@ -73,12 +76,16 @@ class SearchEngine:
             return csr_matrix((n_docs, n_mots), dtype=np.float64)
 
         longueurs = np.asarray(self.mat_TF.sum(axis=1), dtype=np.float64).ravel()
-        inv_longueurs = np.where(longueurs > 0, 1.0 / longueurs, 0.0)
+        inv_longueurs = np.divide(
+            1.0, longueurs, out=np.zeros_like(longueurs), where=longueurs > 0
+        )
 
         df = np.zeros(n_mots, dtype=np.float64)
         for infos in self.vocab.values():
             df[infos["id"]] = infos["nb_documents"]
-        idf = np.where(df > 0, np.log(n_docs / df), 0.0)
+        idf = np.zeros(n_mots, dtype=np.float64)
+        mask_df = df > 0
+        idf[mask_df] = np.log(n_docs / df[mask_df])
 
         mat_tfidf = (diags(inv_longueurs) @ self.mat_TF.astype(np.float64) @ diags(idf)).tocsr()
         mat_tfidf.eliminate_zeros()
@@ -108,7 +115,7 @@ class SearchEngine:
 
     def search(self, requete: str, n_resultats: int = 5) -> pd.DataFrame:
         """Recherche les n_resultats meilleurs documents et retourne un DataFrame pandas (TD 7 - Partie 3)."""
-        colonnes = ["id", "score", "titre", "auteur", "date", "origine", "url"]
+        colonnes = ["id", "score", "titre", "auteur", "date", "origine", "url", "texte"]
         if not requete or n_resultats <= 0:
             return pd.DataFrame(columns=colonnes)
 
@@ -133,6 +140,7 @@ class SearchEngine:
                 "date": doc.date.strftime("%Y-%m-%d") if hasattr(doc.date, "strftime") else str(doc.date),
                 "origine": doc.getType(),
                 "url": doc.url,
+                "texte": doc.texte,
             })
 
         return pd.DataFrame(lignes, columns=colonnes)

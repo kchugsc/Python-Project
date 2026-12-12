@@ -532,7 +532,6 @@ def main() -> None:
             source_str = f" [{doc.getType()}]" if doc.getType() else ""
             print(f"  {rang}. (score={score:.4f}) [id={doc_id}]{source_str} {doc.titre} — Auteur : {doc.auteur}")
 
-    print("\n--- TD 7 (Partie 3) : Test de la classe SearchEngine ---")
     moteur = SearchEngine(corpus)
     df_resultats = moteur.search(requete, n_resultats=5)
     print(df_resultats[["id", "score", "titre", "auteur"]].to_string(index=False))
