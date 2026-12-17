@@ -33,3 +33,6 @@ pip install pandas xmltodict scipy tqdm
 ```bash
 python main.py
 ```
+
+# Choix de piste
+La piste choisi : 2
